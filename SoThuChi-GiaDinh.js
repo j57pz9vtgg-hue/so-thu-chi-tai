@@ -2715,7 +2715,11 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       || (purpose ? "Thành viên / người liên quan" : type === "income" ? "Thu cho ai?" : "Chi cho ai?");
     text("member-label", memberLabel);
     selectEditorPerson(member);
-    text("entry-type-label", entryLabels[editorEntryMode()]);
+    const mode = editorEntryMode();
+    const label = entryLabels[mode];
+    const action = entryActions[mode]?.find(([id]) => id === purpose)?.[1] || domain.purposes[purpose]?.[0];
+    text("entry-type-label", label);
+    text("entry-type-detail", action && action !== label ? " · " + action : "");
     text("editor-account-label", cardPurchase ? "Thẻ tín dụng" : "Tài khoản");
     $("editor-add-person").hidden = !personPurpose;
     const account = $("item-card");
@@ -3563,16 +3567,19 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     for (const card of data.cards) for (const credit of card.credits) if (credit.importId) ids.add(credit.importId);
     return ids;
   }
-  const cardStatementKinds = { purchase: "Chi bằng thẻ", payment: "Trả nợ thẻ", refund: "Hoàn tiền thẻ" };
-  const cardKindOptions = '<option value="">Chọn loại giao dịch thẻ</option>' + Object.entries(cardStatementKinds)
-    .map(([id, label]) => '<option value="' + id + '">' + label + '</option>').join("");
+  const statementOptions = (choices) => choices.map(([id, label]) =>
+    '<option value="' + id + '">' + enc(label) + '</option>').join("");
+  const pickStatementType = '<option value="">Chọn loại giao dịch</option>';
+  const cardKindOptions = pickStatementType + statementOptions(entryActions.card.map(([id, name]) => [id.slice(5), name]));
   const bankPersonOptions = () => '<option value="">Chưa phân loại</option>' +
     personOptions().map(([id, name]) => '<option value="' + id + '">' + enc(name) + '</option>').join("");
-  const bankPurposeOptions = () => '<option value="">Thu chi bằng tiền</option>' +
-    Object.entries(domain.purposes).filter(([id]) => id !== "voucher" && id !== "card_payment").map(([id, [name]]) =>
-      '<option value="' + id + '">' + enc(name) + '</option>').join("");
+  const bankStatementTypes = pickStatementType + statementOptions([["income", entryLabels.income], ["expense", entryLabels.expense]])
+    + [[entryLabels.loan, entryActions.loan], [entryLabels.borrow, entryActions.borrow],
+      [entryLabels.transfer, [["transfer_out", "Chuyển nội bộ ra"], ["transfer_in", "Chuyển nội bộ vào"]]],
+      [entryLabels.savings, entryActions.savings], ["Thu chi hộ", [["proxy_in", "Thu hộ"], ["proxy_out", "Chi hộ"]]]]
+      .map(([label, choices]) => '<optgroup label="' + label + '">' + statementOptions(choices) + '</optgroup>').join("");
   function suggest(note, type, history) {
-    if (!type) return { category: "other", reason: "Chọn chiều tiền để gợi ý." };
+    if (!type) return { category: "other", reason: "Chọn loại giao dịch để xem gợi ý danh mục." };
     const key = searchKey(note).replace(/[^a-z0-9]+/g, " ").trim();
     const learned = history.get(type + "|" + key);
     if (learned && learned !== "other" && categories[type][learned]) {
@@ -3597,7 +3604,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const match = rules.find(([id, expression]) => categories[type][id] && expression.test(key));
     if (match) return { category: match[0], reason: "Khớp nội dung liên quan đến " + match[2] + "." };
     if (/\b(?:chuyen noi bo|chuyen giua tai khoan|thu ho|chi ho|cho muon|tra no|thanh toan the)\b/.test(key)) {
-      return { category: "other", reason: "Có thể là chuyển tiền, khoản hộ, cho mượn hoặc trả thẻ. Hãy kiểm tra cách ghi sổ." };
+      return { category: "other", reason: "Có thể là chuyển tiền, khoản hộ, cho mượn hoặc trả thẻ. Hãy kiểm tra loại giao dịch." };
     }
     return { category: "other", reason: "Chưa có gợi ý đủ rõ." };
   }
@@ -3735,7 +3742,9 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const member = element.querySelector('[data-key="member"]');
     const card = isCardStatement();
     const classified = !card || row.cardKind === "purchase";
-    category.closest("label").hidden = member.closest("label").hidden = !classified;
+    category.closest("label").hidden = !classified || Boolean(row.purpose);
+    member.closest("label").hidden = !classified;
+    element.querySelector("[data-member-label]").textContent = personFieldLabels[row.purpose] || "Người liên quan";
     if (classified) bankCategory(row, category);
     updateStatementRowHint(element, row);
   }
@@ -3763,21 +3772,17 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       + (row.choices.length ? '<p class="empty">Số nhận dạng trên dòng ' + (row.image ? 'ảnh' : 'PDF') + ': '
         + row.choices.map((choice) => fmt(choice.amount)).join(" · ") + '. Có thể gồm số dư.</p>' : '')
       + '<label>Số tiền (₫)<input data-key="amount" inputmode="numeric" maxlength="17" value="' + (row.amount ? money.format(row.amount) : '') + '"></label>'
-      + (card ? '<label>Loại giao dịch thẻ<select data-key="cardKind">' + cardKindOptions + '</select></label>'
-        : '<label>Chiều tiền<select data-key="type"><option value="">Chọn thu hoặc chi</option><option value="income">Thu</option><option value="expense">Chi</option></select></label>'
-        + '<label>Cách ghi sổ<select data-key="purpose">' + bankPurposeOptions() + '</select></label>')
+      + '<label>Loại giao dịch<select aria-label="Loại giao dịch" data-key="' + (card ? "cardKind" : "type") + '">'
+      + (card ? cardKindOptions : bankStatementTypes) + '</select></label>'
       + '<label>Danh mục<select data-key="category"></select></label><p class="empty" data-bank-hint></p>'
-      + '<label>Người liên quan<select data-key="member">' + bankPersonOptions() + '</select></label></article>').join("");
+      + '<label><span data-member-label>Người liên quan</span><select data-key="member">' + bankPersonOptions() + '</select></label></article>').join("");
     for (const element of $("bank-rows").querySelectorAll("[data-bank-row]")) {
       const row = bankRows[Number(element.dataset.bankRow)];
       if (card) {
         element.querySelector('[data-key="cardKind"]').value = row.cardKind;
         bindGroupedAmount(element.querySelector('[data-key="amount"]'));
       }
-      else {
-        element.querySelector('[data-key="type"]').value = row.type;
-        element.querySelector('[data-key="purpose"]').value = row.purpose;
-      }
+      else element.querySelector('[data-key="type"]').value = row.purpose || row.type;
       element.querySelector('[data-key="member"]').value = row.member;
       showStatementRowFields(element, row);
     }
@@ -3805,7 +3810,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("bank-destination").hidden = false;
     text("bank-destination", "Nhập vào " + ledgerName(next));
     text("bank-help", card ? "Đối chiếu số tiền bằng VND và loại giao dịch. Với ảnh hoặc PDF, tích từng dòng muốn lưu."
-      : "Đối chiếu với sao kê gốc. Với ảnh hoặc PDF, kiểm tra số tiền, chọn thu hoặc chi và tích từng dòng muốn lưu.");
+      : "Đối chiếu với sao kê gốc. Với ảnh hoặc PDF, kiểm tra số tiền, chọn loại giao dịch và tích từng dòng muốn lưu.");
     if (card) { bankSource = null; bankIdentity(); }
     error("bank-error");
     text("bank-import-status", "");
@@ -3955,23 +3960,11 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
         showStatementRowFields(element, row);
         break;
       }
-      case "purpose": {
-        row.purpose = field.value;
-        const direction = domain.purposes[row.purpose]?.[1];
-        if (direction) {
-          row.type = direction;
-          element.querySelector('[data-key="type"]').value = direction;
-        }
-        bankCategory(row, element.querySelector('[data-key="category"]'));
-        break;
-      }
       case "type": {
-        row.type = field.value;
-        if (row.purpose && domain.purposes[row.purpose][1] !== row.type) {
-          row.purpose = "";
-          element.querySelector('[data-key="purpose"]').value = "";
-        }
-        const suggestion = suggest(row.description, row.type, collectHistory());
+        const direction = domain.purposes[field.value]?.[1];
+        row.purpose = direction ? field.value : "";
+        row.type = direction || field.value;
+        const suggestion = row.purpose ? { category: "other", reason: "" } : suggest(row.description, row.type, collectHistory());
         row.category = suggestion.category;
         row.reason = suggestion.reason;
         showStatementRowFields(element, row);
@@ -4006,7 +3999,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
         bankPage = Math.floor(bankRows.indexOf(row) / BANK_PAGE_SIZE);
         renderBankRows();
         const requirements = card ? "chọn loại giao dịch thẻ, số tiền và ngày đã phát sinh."
-          : "cần chiều tiền, số tiền và người liên quan nếu là khoản hộ hoặc cho mượn.";
+          : "chọn loại giao dịch, kiểm tra ngày và số tiền. Với khoản vay hoặc khoản hộ, hãy chọn người liên quan.";
         throw new Error("Kiểm tra dòng ngày " + dateName(row.date) + ": " + requirements);
       }
       const entry = { id: uid(), amount: row.amount, date: row.date, note: row.description.trim(), importId: row.key };
@@ -49980,8 +49973,8 @@ function page(data, removedUnassigned = 0) {
   <form id="edit-form">
     <div class="field">
       <label id="entry-type-caption" for="choose-entry-type">Loại giao dịch</label>
-      <button class="secondary entry-type" id="choose-entry-type" type="button" aria-haspopup="dialog" aria-labelledby="entry-type-caption entry-type-label">
-        <span id="entry-type-label">Chi tiền</span><span data-icon="down" aria-hidden="true"></span>
+      <button class="secondary entry-type" id="choose-entry-type" type="button" aria-haspopup="dialog" aria-labelledby="entry-type-caption entry-type-label entry-type-detail">
+        <span><span id="entry-type-label">Chi tiền</span><span id="entry-type-detail"></span></span><span data-icon="down" aria-hidden="true"></span>
       </button>
     </div>
     <div class="field amount-field"><label for="amount">Số tiền</label><input id="amount" inputmode="numeric" placeholder="Nhập số tiền" maxlength="17" required><span aria-hidden="true">₫</span></div>
