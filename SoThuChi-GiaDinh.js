@@ -732,6 +732,9 @@ details[open] > summary .disclosure-arrow svg { transform: rotate(90deg); }
 .entry-type { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; gap: 8px; }
 .entry-type svg { width: 16px; height: 16px; }
 .entry-type-options .action-row { min-height: 46px; padding-inline: 8px; font-weight: 650; }
+#entry-type-options button { display: flex; align-items: center; gap: 12px; }
+#entry-type-options button span { flex: 1; text-align: left; }
+#entry-type-options svg { width: 20px; height: 20px; }
 .entry-type-options [aria-pressed=true] { background: var(--mint); }
 .entry-type-options .action-row + .action-row { border-top: 1px solid var(--line); }
 .member-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; }
@@ -2665,13 +2668,13 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     if (validDisplayedMonth(next)) { setDisplayedMonth(next); render(); }
   }
   const entryModes = [
-    ["income", "Thu tiền"], ["expense", "Chi tiền"], ["loan", "Cho vay"], ["borrow", "Đi vay"],
-    ["transfer", "Chuyển khoản"], ["savings", "Sổ tiết kiệm"], ["card", "Thẻ tín dụng"],
+    ["income", "Thu tiền"], ["expense", "Chi tiền"],
+    ["transfer", "Chuyển khoản"], ["loan", "Vay và cho vay"], ["savings", "Sổ tiết kiệm"], ["card", "Thẻ tín dụng"],
   ];
   const entryLabels = Object.fromEntries(entryModes);
   const entryActions = {
-    loan: [["loan_out", "Cho vay"], ["loan_back", "Thu hồi tiền cho vay"]],
-    borrow: [["borrow_in", "Đi vay"], ["borrow_pay", "Trả nợ vay"]],
+    loan: [["loan_out", "Cho vay"], ["loan_back", "Thu hồi tiền cho vay"],
+      ["borrow_in", "Đi vay"], ["borrow_pay", "Trả nợ vay"]],
     savings: [["saving_out", "Gửi tiết kiệm"], ["saving_in", "Rút gốc tiết kiệm"]],
     card: [["card_purchase", "Chi bằng thẻ"], ["card_payment", "Trả nợ thẻ tín dụng"], ["card_refund", "Hoàn tiền thẻ"]],
   };
@@ -2679,7 +2682,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   function editorEntryMode() {
     if (purpose.startsWith("loan_")) return "loan";
     if (cardPurchase) return "card";
-    if (purpose.startsWith("borrow_")) return "borrow";
+    if (purpose.startsWith("borrow_")) return "loan";
     if (purpose.startsWith("saving_")) return "savings";
     if (purpose.startsWith("transfer")) return "transfer";
     return type;
@@ -3276,10 +3279,12 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   $("item-card").addEventListener("change", () => {
     if (purchaseOnCard()) groupAmount($("amount"));
   });
+  const modeIcons = { income: "download", expense: "upload", transfer: "transfer", loan: "people", savings: "stash", card: "card" };
   function showEntryChoices(container, key, choices, current, enabled = () => true) {
     $(container).innerHTML = choices.map(([mode, label]) =>
       '<button type="button" class="action-row" data-entry-' + key + '="' + mode + '" aria-pressed="'
-      + (mode === current) + '"' + (enabled(mode) ? "" : " disabled") + '>' + label + '</button>').join("");
+      + (mode === current) + '"' + (enabled(mode) ? "" : " disabled") + '>' + (key === "mode" ? svg(modeIcons[mode]) : "") + '<span>' + label + '</span>'
+      + (key === "mode" && entryActions[mode] && !(mode === "loan" && cardEditorContext()) ? svg("right") : "") + '</button>').join("");
   }
   function setEntryAction(mode) {
     if (mode === "transfer") return selectTransferMode();
@@ -3573,11 +3578,22 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   const cardKindOptions = pickStatementType + statementOptions(entryActions.card.map(([id, name]) => [id.slice(5), name]));
   const bankPersonOptions = () => '<option value="">Chưa phân loại</option>' +
     personOptions().map(([id, name]) => '<option value="' + id + '">' + enc(name) + '</option>').join("");
-  const bankStatementTypes = pickStatementType + statementOptions([["income", entryLabels.income], ["expense", entryLabels.expense]])
-    + [[entryLabels.loan, entryActions.loan], [entryLabels.borrow, entryActions.borrow],
-      [entryLabels.transfer, [["transfer_out", "Chuyển nội bộ ra"], ["transfer_in", "Chuyển nội bộ vào"]]],
-      [entryLabels.savings, entryActions.savings], ["Thu chi hộ", [["proxy_in", "Thu hộ"], ["proxy_out", "Chi hộ"]]]]
-      .map(([label, choices]) => '<optgroup label="' + label + '">' + statementOptions(choices) + '</optgroup>').join("");
+  const bankActions = {
+    income: [["income", "Thu tiền"], ["proxy_in", "Thu hộ"]],
+    expense: [["expense", "Chi tiền"], ["proxy_out", "Chi hộ"]],
+    transfer: [["transfer_out", "Chuyển nội bộ ra"], ["transfer_in", "Chuyển nội bộ vào"]],
+    loan: entryActions.loan, savings: entryActions.savings,
+  };
+  const bankGroupOptions = pickStatementType + statementOptions(entryModes.filter(([group]) => bankActions[group]));
+  function showBankGroup(element, row) {
+    const value = row.purpose || row.type;
+    const group = row.bankGroup ?? Object.keys(bankActions).find((key) => bankActions[key].some(([id]) => id === value));
+    element.querySelector('[data-key="bankGroup"]').value = group || "";
+    const detail = element.querySelector('[data-key="type"]');
+    detail.closest("label").hidden = !group;
+    detail.innerHTML = pickStatementType + statementOptions(bankActions[group] || []);
+    detail.value = value;
+  }
   function suggest(note, type, history) {
     if (!type) return { category: "other", reason: "Chọn loại giao dịch để xem gợi ý danh mục." };
     const key = searchKey(note).replace(/[^a-z0-9]+/g, " ").trim();
@@ -3772,8 +3788,9 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       + (row.choices.length ? '<p class="empty">Số nhận dạng trên dòng ' + (row.image ? 'ảnh' : 'PDF') + ': '
         + row.choices.map((choice) => fmt(choice.amount)).join(" · ") + '. Có thể gồm số dư.</p>' : '')
       + '<label>Số tiền (₫)<input data-key="amount" inputmode="numeric" maxlength="17" value="' + (row.amount ? money.format(row.amount) : '') + '"></label>'
-      + '<label>Loại giao dịch<select aria-label="Loại giao dịch" data-key="' + (card ? "cardKind" : "type") + '">'
-      + (card ? cardKindOptions : bankStatementTypes) + '</select></label>'
+      + (card ? '<label>Thẻ tín dụng<select aria-label="Loại giao dịch" data-key="cardKind">' + cardKindOptions + '</select></label>'
+        : '<label>Loại giao dịch<select aria-label="Loại giao dịch" data-key="bankGroup">' + bankGroupOptions + '</select></label>'
+        + '<label>Chi tiết<select data-key="type"></select></label>')
       + '<label>Danh mục<select data-key="category"></select></label><p class="empty" data-bank-hint></p>'
       + '<label><span data-member-label>Người liên quan</span><select data-key="member">' + bankPersonOptions() + '</select></label></article>').join("");
     for (const element of $("bank-rows").querySelectorAll("[data-bank-row]")) {
@@ -3782,7 +3799,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
         element.querySelector('[data-key="cardKind"]').value = row.cardKind;
         bindGroupedAmount(element.querySelector('[data-key="amount"]'));
       }
-      else element.querySelector('[data-key="type"]').value = row.purpose || row.type;
+      else showBankGroup(element, row);
       element.querySelector('[data-key="member"]').value = row.member;
       showStatementRowFields(element, row);
     }
@@ -3960,6 +3977,18 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
         showStatementRowFields(element, row);
         break;
       }
+      case "bankGroup":
+        row.bankGroup = field.value;
+        row.purpose = "";
+        row.type = ["income", "expense"].includes(field.value) ? field.value : "";
+        if (field.value === "transfer" && row.rawType) {
+          row.type = row.rawType;
+          row.purpose = row.type === "income" ? "transfer_in" : "transfer_out";
+        }
+        Object.assign(row, row.purpose ? { category: "other", reason: "" } : suggest(row.description, row.type, collectHistory()));
+        showBankGroup(element, row);
+        showStatementRowFields(element, row);
+        break;
       case "type": {
         const direction = domain.purposes[field.value]?.[1];
         row.purpose = direction ? field.value : "";
