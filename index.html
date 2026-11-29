@@ -1,3 +1,6 @@
+---
+layout: none
+---
 <!doctype html>
 <html lang="vi">
 <head>
@@ -28,6 +31,7 @@
     }
     .download:focus-visible { outline: 3px solid #267558; outline-offset: 4px; }
     .downloads { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+    .updated { margin: 4px 0 0; font-size: .9375rem; color: #39584b; }
     .download.secondary { color: #064632; background: transparent; box-shadow: inset 0 0 0 1px #588570; }
     h2 { font-size: 1.2rem; margin: 28px 0 8px; }
     ol { padding-left: 1.5rem; }
@@ -42,6 +46,7 @@
       <a class="download" href="https://codeload.github.com/j57pz9vtgg-hue/so-thu-chi-tai/zip/refs/heads/main">Tải bản ZIP</a>
       <a class="download secondary" href="./SoThuChi-GiaDinh.js" download="SoThuChi-GiaDinh.js">Tải tệp JavaScript</a>
     </div>
+    <p class="updated">Cập nhật lúc <time datetime="{{ site.time | date_to_xmlschema }}">{{ site.time | date: "%H:%M ngày %d/%m/%Y" }}</time> (giờ Việt Nam).</p>
     <h2>Mở trong Scriptable</h2>
     <ol>
       <li>Nếu tải ZIP, chạm vào tệp trong ứng dụng Tệp để giải nén, rồi mở <strong>SoThuChi-GiaDinh.js</strong> trong thư mục vừa tạo.</li>
