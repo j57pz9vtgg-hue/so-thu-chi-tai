@@ -1157,7 +1157,7 @@ function statementReader(validDate, isAmount, normalize, getOcr) {
           : /^(?:dr|d|no|ghi no|debit|chi)$/.test(side) ? "expense" : "";
         const prefix = String(row[mapping.billed >= 0 ? mapping.billed : mapping.amount]).trim();
         const type = explicit || (signed < 0 ? "expense" : /^\+/.test(prefix) ? "income" : "");
-        found.push({ date, amount: Math.abs(signed), type, description, directionKnown: Boolean(explicit), cardKind });
+        found.push({ date, amount: Math.abs(signed), type, description, cardDirection: signed < 0 ? "expense" : /^\+/.test(prefix) ? "income" : explicit || "income", directionKnown: Boolean(explicit), cardKind });
       } else skipped++;
     }
     return { found, skipped };
@@ -1336,6 +1336,7 @@ function statementReader(validDate, isAmount, normalize, getOcr) {
       if (!numbers.length) { skipped++; continue; }
       const choices = numbers.map((cell) => ({ amount: Math.abs(numberValue(cell.value)), display: cell.value }));
       let type = "", hintAmount = 0;
+      let signedAmount = numbers.length === 1 ? numberValue(numbers[0].value) : 0;
       if (map) {
         const eligible = map.headings.map((cell, index) => ({ cell, index })).filter(({ index }) =>
           index === map.next.debit || index === map.next.credit || index === map.next.amount);
@@ -1347,11 +1348,12 @@ function statementReader(validDate, isAmount, normalize, getOcr) {
         }
         if (closest.length === 1) {
           const entry = closest[0];
-          hintAmount = Math.abs(numberValue(entry.cell.value));
+          signedAmount = numberValue(entry.cell.value);
+          hintAmount = Math.abs(signedAmount);
           type = entry.index === map.next.debit ? "expense" : entry.index === map.next.credit ? "income" : "";
         }
       }
-      found.push({ date, description, amount: hintAmount || (choices.length === 1 ? choices[0].amount : 0), type, choices, manual: true });
+      found.push({ date, description, amount: hintAmount || (choices.length === 1 ? choices[0].amount : 0), type, cardDirection: type || (signedAmount < 0 ? "expense" : signedAmount > 0 ? "income" : ""), choices, manual: true });
     }
     return { found, skipped: skipped + scan };
   }
@@ -1454,7 +1456,7 @@ function statementReader(validDate, isAmount, normalize, getOcr) {
         : row.amounts.length === 1 ? row.amounts[0] : null;
       const type = preferred?.column === "debit" ? "expense" : preferred?.column === "credit" ? "income" : preferred?.sign || "";
       const description = [...pending, row.note].filter(Boolean).join(" ").slice(0, 200);
-      found.push({ date, description, type, directionKnown: card ? preferred?.column === "debit" || preferred?.column === "credit" : Boolean(type),
+      found.push({ date, description, type, cardDirection: type || (preferred ? "income" : ""), directionKnown: card ? preferred?.column === "debit" || preferred?.column === "credit" : Boolean(type),
         amount: preferred?.amount || 0, choices: row.amounts.map(({ amount, display }) => ({ amount, display })), image: true, manual: true });
       awaitingAmount = false;
       pending = [];
@@ -1674,6 +1676,12 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     if (!items.length) return '<p class="empty empty-state">' + empty + '</p>';
     let day = "";
     return items.map((item) => {
+      if (item.target && item.key) {
+        return '<button class="tx" data-statement-row="' + enc(item.key) + '">' + glyph("card")
+          + '<span class="tx-text"><strong>' + enc(item.description || "Giao dịch sao kê") + '</strong><small>'
+          + enc([dateName(item.date), "Chạm để bổ sung thông tin"].filter(Boolean).join(" · "))
+          + '</small></span><span class="amount">' + (item.amount ? fmt(item.amount) : "—") + '</span></button>';
+      }
       const [, icon] = categories[item.type][item.category];
       const name = item.credit ? creditLabel(item.credit) : transactionLabel(item);
       const incoming = item.type === "income";
@@ -1840,9 +1848,13 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const category = $("category-filter").value;
     const entries = cardReport ? cardReport.entries.map((item) => item.kind ? asCardCredit(item, cardId) : item)
       : itemsInLedger(ledger, summary.items, month);
+    const incomplete = (data.pendingStatements || []).filter((row) => row.target === ledger
+      && (!row.date || (cardReport ? row.date >= cardReport.first && row.date <= cardReport.last : row.date.startsWith(month)))
+      && !category && !member && (!query || searchKey(row.description).includes(query))
+      && (filter === "all" || filter === (row.cardKind === "purchase" ? "expense" : row.cardKind || row.type)));
     const results = entries.filter((item) => (filter === "all" || filter === (item.credit || transactionKind(item)))
       && matchesLedgerDetails(item, category, member)
-      && (!query || matchesLedgerQuery(item, query)));
+      && (!query || matchesLedgerQuery(item, query))).concat(incomplete).sort((a,b) => b.date.localeCompare(a.date));
     const pages = Math.max(1, Math.ceil(results.length / TRANSACTION_PAGE_SIZE));
     transactionPage = Math.min(transactionPage, pages - 1);
     const start = transactionPage * TRANSACTION_PAGE_SIZE;
@@ -2385,7 +2397,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       if (entry.kind === "payment") {
         const source = $("credit-source").value;
         const linked = paymentDebit(editingCredit) || convertingPayment;
-        if (!source && (editingCredit?.kind !== "payment" || linked)) throw new Error("Chọn tài khoản trả nợ thẻ.");
+        if (!source && (linked || (!editingCredit?.importId && editingCredit?.kind !== "payment"))) throw new Error("Chọn tài khoản trả nợ thẻ.");
         if (source) {
           const matches = linked ? [] : matchingPaymentDebits(source, date, amount);
           const choice = $("credit-debit").value;
@@ -2621,9 +2633,6 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   }
 
   function render() {
-    const pendingCount = (data.pendingStatements || []).filter((row) => row.target === ledger).length;
-    $("open-pending").hidden = tab !== "transactions" || !pendingCount;
-    text("open-pending", "Chờ phân loại (" + pendingCount + ")");
 
     if (tab === "categories") return renderCategories();
     if (tab === "cards") return renderCardList();
@@ -3067,6 +3076,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     if (next) go(next);
     if (button.dataset.ledger) showLedger(button.dataset.ledger);
     if (button.dataset.transfer) openEditor(null, transfersById.get(button.dataset.transfer));
+    if (button.dataset.statementRow) editStatementRow(button.dataset.statementRow);
     if (button.dataset.editCredit) {
       cardId = ledger.slice(5);
       const entry = activeCard()?.credits.find((credit) => credit.id === button.dataset.editCredit);
@@ -3671,13 +3681,14 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   }
 
   function suggestCardKind(row) {
-    if (row.cardKind && (row.cardKind !== "purchase" || row.type === "expense")) return row.cardKind;
+    const direction = row.cardDirection || row.type;
+    if (direction === "expense") return "purchase";
+    if (row.cardKind && (row.cardKind !== "purchase" || !direction)) return row.cardKind;
     const note = searchKey(row.description).replace(/[^a-z0-9]+/g, " ");
-    const refund = /\b(?:hoan tien|hoan tra|refund|reversal|chargeback)\b/.test(note);
+    const refund = /\b(?:hoan tien|hoan tra|refund|reversal|chargeback|cashback|hoan lai)\b/.test(note);
     const payment = /\b(?:thanh toan the|thanh toan du no|tra no the|tra no tin dung|payment received|payment thank you|card payment|repayment|autopay)\b/.test(note);
-    if (row.directionKnown && row.type === "expense") return "purchase";
-    if (!refund && !payment) return "";
-    return refund ? "refund" : "payment";
+    if (refund) return "refund";
+    return payment || direction === "income" ? "payment" : "";
   }
 
   function statementRowKey(date, amount, kind) { return date + "/" + amount + "/" + kind; }
@@ -3874,7 +3885,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("bank-destination").hidden = false;
     text("bank-destination", "Nhập vào " + ledgerName(next));
     text("bank-help", card ? "Đối chiếu số tiền bằng VND và loại giao dịch. Với ảnh hoặc PDF, tích từng dòng muốn lưu."
-      : "Đối chiếu với sao kê gốc. Với ảnh hoặc PDF, chọn các dòng muốn lưu. Dòng thiếu thông tin sẽ vào Chờ phân loại.");
+      : "Đối chiếu với sao kê gốc. Với ảnh hoặc PDF, chọn các dòng muốn lưu. Chạm vào dòng thiếu thông tin trong danh sách giao dịch để sửa.");
     if (card) { bankSource = null; bankIdentity(); }
     error("bank-error");
     text("bank-import-status", "");
@@ -3882,14 +3893,14 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     renderBankRows();
     $("bank-dialog").showModal();
   }
-  $("open-pending").onclick = () => {
+  function editStatementRow(key) {
     openStatement(ledger);
-    bankRows = (data.pendingStatements || []).filter((row) => row.target === ledger).map((row) =>
+    bankRows = (data.pendingStatements || []).filter((row) => row.target === ledger && row.key === key).map((row) =>
       ({ ...row, fromPending: true, selected: true, userSelected: true, reason: "", rawType: row.type }));
     bankPage = 0;
-    text("bank-file-name", "Dòng đã lưu chờ phân loại");
+    text("bank-file-name", "Sửa dòng sao kê");
     renderBankRows();
-  };
+  }
   $("open-bank").onclick = () => openStatement(ledger);
   $("remove-bank-imports").onclick = () => {
     const key = bankTarget;
@@ -4124,7 +4135,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     renderBankRows();
     $("bank-dialog").close();
     render();
-    notice("Đã lưu " + chosen.length + " dòng." + (pending.length ? " Chờ phân loại: " + pending.length + " dòng." : ""));
+    notice("Đã lưu " + chosen.length + " dòng." + (pending.length ? " Có " + pending.length + " dòng cần bổ sung trong danh sách giao dịch." : ""));
   });
 
   bindAccounts();
@@ -49855,7 +49866,6 @@ function page(data, removedUnassigned = 0) {
   <button class="back" id="ledger-back" data-tab="account-list" aria-label="Quay về Tài khoản" hidden><span data-icon="left"></span><span id="ledger-back-label">Tài khoản</span></button>
   <header class="page-header">
     <h1 id="page-title" tabindex="-1">Sổ Thu Chi</h1>
-    <button class="secondary" id="open-pending" hidden>Chờ phân loại</button>
     <button class="secondary" id="open-bank" hidden><span class="download-icon" data-icon="upload"></span> Nhập sao kê</button>
     <button class="secondary" id="new-account" hidden>Thêm tài khoản</button>
     <button class="secondary" id="new-card" hidden>Thêm thẻ</button>
