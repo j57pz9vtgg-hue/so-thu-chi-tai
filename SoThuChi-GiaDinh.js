@@ -1148,7 +1148,7 @@ function statementReader(validDate, isAmount, normalize, getOcr) {
         const type = debit ? "expense" : "income";
         const amount = card && mapping.billed >= 0 && Number.isFinite(signed) && signed ? Math.abs(signed) : debit || credit;
         const conflict = cardKind && (cardKind === "purchase" ? type !== "expense" : type !== "income");
-        found.push({ date, amount, type: conflict ? "" : type, description, directionKnown: !conflict,
+        found.push({ date, amount, type: conflict ? "" : type, columnDirection: type, description, directionKnown: !conflict,
           cardKind: conflict ? "" : cardKind, ...(conflict ? { manual: true } : {}) });
       }
       else if (Number.isFinite(signed) && signed !== 0) {
@@ -1353,7 +1353,7 @@ function statementReader(validDate, isAmount, normalize, getOcr) {
           type = entry.index === map.next.debit ? "expense" : entry.index === map.next.credit ? "income" : "";
         }
       }
-      found.push({ date, description, amount: hintAmount || (choices.length === 1 ? choices[0].amount : 0), type, cardDirection: type || (signedAmount < 0 ? "expense" : signedAmount > 0 ? "income" : ""), choices, manual: true });
+      found.push({ date, description, amount: hintAmount || (choices.length === 1 ? choices[0].amount : 0), type, columnDirection: type, cardDirection: type || (signedAmount < 0 ? "expense" : signedAmount > 0 ? "income" : ""), choices, manual: true });
     }
     return { found, skipped: skipped + scan };
   }
@@ -1456,7 +1456,7 @@ function statementReader(validDate, isAmount, normalize, getOcr) {
         : row.amounts.length === 1 ? row.amounts[0] : null;
       const type = preferred?.column === "debit" ? "expense" : preferred?.column === "credit" ? "income" : preferred?.sign || "";
       const description = [...pending, row.note].filter(Boolean).join(" ").slice(0, 200);
-      found.push({ date, description, type, cardDirection: type || (preferred ? "income" : ""), directionKnown: card ? preferred?.column === "debit" || preferred?.column === "credit" : Boolean(type),
+      found.push({ date, description, type, columnDirection: preferred?.column === "debit" || preferred?.column === "credit" ? type : "", cardDirection: type || (preferred ? "income" : ""), directionKnown: card ? preferred?.column === "debit" || preferred?.column === "credit" : Boolean(type),
         amount: preferred?.amount || 0, choices: row.amounts.map(({ amount, display }) => ({ amount, display })), image: true, manual: true });
       awaitingAmount = false;
       pending = [];
@@ -3681,6 +3681,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   }
 
   function suggestCardKind(row) {
+    if (row.columnDirection) return row.columnDirection === "expense" ? "purchase" : "payment";
     const direction = row.cardDirection || row.type;
     if (direction === "expense") return "purchase";
     if (row.cardKind && (row.cardKind !== "purchase" || !direction)) return row.cardKind;
@@ -4003,7 +4004,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
           const entries = found.map((row) => {
             const cardKind = card ? suggestCardKind(row) : "";
             const type = card ? (cardKind === "purchase" ? "expense" : cardKind ? "income" : "") : row.type;
-            const suggestion = suggest(row.description, type, history);
+            const suggestion = card ? { category: "other", reason: "" } : suggest(row.description, type, history);
             return { ...row, fileIndex: index, fileLabel: files.length > 1 ? file.name : "", choices: row.choices || [], rawDate: row.date, rawNote: row.description, rawType: row.type, rawAmount: row.amount,
               type, cardKind, category: suggestion.category, member: "", purpose: "",
               reason: card && !cardKind ? "Xác nhận loại giao dịch theo sao kê." : card && type === "income" ? "" : suggestion.reason };
@@ -4050,9 +4051,8 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       case "cardKind": {
         row.cardKind = field.value;
         row.type = row.cardKind === "purchase" ? "expense" : row.cardKind ? "income" : "";
-        const suggestion = suggest(row.description, row.type, collectHistory());
-        row.category = suggestion.category;
-        row.reason = row.cardKind === "purchase" ? suggestion.reason : "";
+        row.category = "other";
+        row.reason = "";
         showStatementRowFields(element, row);
         break;
       }
