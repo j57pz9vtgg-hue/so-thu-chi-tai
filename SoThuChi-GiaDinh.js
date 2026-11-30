@@ -1684,7 +1684,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
           + '</small></span><span class="amount">' + (item.amount ? fmt(item.amount) : "—") + '</span></button>';
       }
       const [, icon] = categories[item.type][item.category];
-      const name = item.credit ? creditLabel(item.credit) : transactionLabel(item);
+      const name = item.credit ? creditLabel(item) : transactionLabel(item);
       const incoming = item.type === "income";
       const header = day !== item.date
         ? '<h3 class="day-heading">' + (item.date === today ? 'Hôm nay · ' : '') + dateName(item.date) + '</h3>' : "";
@@ -1836,7 +1836,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   }
 
   function matchesLedgerQuery(item, query) {
-    const terms = [item.note, item.credit ? creditLabel(item.credit) : transactionLabel(item), ...transactionPeople(item)];
+    const terms = [item.note, item.credit ? creditLabel(item) : transactionLabel(item), ...transactionPeople(item)];
     for (const part of item.splits || []) {
       if (!part.purpose) terms.push(categories.expense[part.category || item.category][0]);
     }
@@ -1907,7 +1907,8 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   let editingSaving = null;
   let convertingSaving = null;
   const activeCard = () => data.cards.find((card) => card.id === cardId);
-  const creditLabel = (kind) => kind === "payment" ? "Trả thẻ" : "Hoàn tiền";
+  const creditLabel = (item) => item.credit !== "payment" ? "Hoàn tiền"
+    : item.debitId ? "Trả thẻ" : "Trả thẻ - chưa liên kết tài khoản";
   const detail = (label, value) => '<div class="detail"><span>' + label + '</span><strong>' + value + '</strong></div>';
 
   const removedPersonPrefix = "removed:";
