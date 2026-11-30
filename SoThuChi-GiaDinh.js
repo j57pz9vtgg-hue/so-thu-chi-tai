@@ -1895,6 +1895,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   let cardReport = null;
   let editingCredit = null;
   let convertingPayment = null;
+  let convertingCharge = null;
   let editingSaving = null;
   let convertingSaving = null;
   const activeCard = () => data.cards.find((card) => card.id === cardId);
@@ -2156,18 +2157,19 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
 
   function openCredit(entry = null, draftKind = "") {
     editingCredit = entry;
-    convertingPayment = draftKind === "payment" ? editing : null;
+    convertingCharge = draftKind && editing?.cardId ? editing : null;
+    convertingPayment = draftKind === "payment" && !convertingCharge ? editing : null;
     const debit = paymentDebit(entry) || convertingPayment;
     const draftAccount = draftKind ? $("item-card").value : "";
     const from = (debit?.importId || entry) && debit ? itemAccountKey(debit)
       : draftAccount.startsWith("card:") ? "" : draftAccount;
-    const card = draftKind && !draftAccount.startsWith("card:") ? "" : draftAccount.slice(5) || cardId;
+    const card = convertingCharge?.cardId || (draftKind && !draftAccount.startsWith("card:") ? "" : draftAccount.slice(5) || cardId);
     const options = data.cards.filter((entry) => entry.id === card || !isAccountArchived("card:" + entry.id));
     $("credit-card").replaceChildren(new Option("Chọn thẻ tín dụng", ""), ...options.map((entry) => new Option(entry.name, entry.id)));
     $("credit-card").value = card || (options.length === 1 ? options[0].id : "");
     $("credit-card-field").hidden = !draftKind && !debit;
-    $("credit-card").disabled = Boolean(entry) || !draftKind;
-    const sourcePlaceholder = entry?.kind === "payment" && !debit ? "Chưa liên kết tài khoản" : "Chọn tài khoản trả nợ";
+    $("credit-card").disabled = Boolean(entry || convertingCharge) || !draftKind;
+    const sourcePlaceholder = (entry?.kind === "payment" || convertingCharge?.importId) && !debit ? "Chưa liên kết tài khoản" : "Chọn tài khoản trả nợ";
     $("credit-source").replaceChildren(new Option(sourcePlaceholder, ""), ...accountRows()
       .filter(([key]) => !key.startsWith("card:") && (key === from || (!debit?.importId && !isAccountArchived(key))))
       .map(([key]) => new Option(ledgerName(key), key)));
@@ -2391,13 +2393,14 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       if (!card) throw new Error("Chọn thẻ tín dụng để ghi giao dịch.");
       if (!domain.isAmount(amount)) throw new Error("Nhập số tiền VND hợp lệ.");
       if (!domain.validDate(date) || date > today) throw new Error("Chọn ngày giao dịch không muộn hơn hôm nay.");
-      const entry = { ...editingCredit, id: editingCredit ? editingCredit.id : uid(), amount, date,
+      const entry = { ...editingCredit, ...(convertingCharge?.importId ? { importId: convertingCharge.importId } : {}),
+        id: editingCredit?.id || convertingCharge?.id || uid(), amount, date,
         kind: $("credit-kind").value, note: $("credit-note").value.trim() };
-      let items = data.items;
+      let items = convertingCharge ? data.items.filter((item) => item.id !== convertingCharge.id) : data.items;
       if (entry.kind === "payment") {
         const source = $("credit-source").value;
         const linked = paymentDebit(editingCredit) || convertingPayment;
-        if (!source && (linked || (!editingCredit?.importId && editingCredit?.kind !== "payment"))) throw new Error("Chọn tài khoản trả nợ thẻ.");
+        if (!source && (linked || (!entry.importId && editingCredit?.kind !== "payment"))) throw new Error("Chọn tài khoản trả nợ thẻ.");
         if (source) {
           const matches = linked ? [] : matchingPaymentDebits(source, date, amount);
           const choice = $("credit-debit").value;
@@ -2405,7 +2408,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
           if (matches.length && !matched && choice !== "+") throw new Error("Chọn giao dịch đã ghi hoặc chọn Ghi giao dịch mới.");
           const original = linked || matched;
           if (!original && items.length >= domain.maxRows) throw new Error("Sổ đã đạt giới hạn 20.000 giao dịch.");
-          if (matched?.importId || (!entry.note && matched?.note)) entry.note = matched.note;
+          if (matched?.note && (!entry.note || (matched.importId && !convertingCharge))) entry.note = matched.note;
           const debit = { id: original?.id || uid(), type: "expense", purpose: "card_payment", category: "other",
             accountId: source === "cash" ? source : source.slice(5), amount, date, note: entry.note,
             ...(original?.importId ? { importId: original.importId } : {}) };
@@ -3336,7 +3339,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     if (mode === "savings" && !canConvertToExpense() && editing?.purpose !== "saving_out") {
       actions = actions.filter(([action]) => action === "saving_in");
     }
-    if (mode === "card" && editing) {
+    if (mode === "card" && editing && !editing.cardId) {
       actions = actions.filter(([action]) => action === "card_purchase"
         || (action === "card_payment" && !editing.cardId && canConvertToExpense()));
     }
