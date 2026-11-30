@@ -856,6 +856,7 @@ dialog::backdrop { background: #15201a78; }
 .bank-toolbar { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 7px 0; border-bottom: 1px solid var(--line); }
 .bank-selection-actions { display: grid; grid-template-columns: 2fr 3fr; gap: 6px; }
 .bank-selection-actions button { min-width: 0; padding-inline: 6px; }
+.card-list-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
 .bank-toolbar p { margin: 0 0 5px; }
 .bank-duplicate-status { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .bank-history-count { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -1846,10 +1847,17 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const query = searchKey($("query").value.trim());
     const member = $("member-filter").value;
     const category = $("category-filter").value;
-    const entries = cardReport ? cardReport.entries.map((item) => item.kind ? asCardCredit(item, cardId) : item)
+    const annual = $("ledger-scope").value === "year";
+    const year = $("ledger-year").value;
+    $("ledger-year").hidden = !annual;
+    $("period").hidden = annual;
+    $("card-period-range").hidden = annual || !cardReport;
+    $("month-controls").hidden = annual;
+    const entries = annual ? itemsInLedger(ledger, data.items.filter((item) => item.date.startsWith(year)), year)
+      : cardReport ? cardReport.entries.map((item) => item.kind ? asCardCredit(item, cardId) : item)
       : itemsInLedger(ledger, summary.items, month);
     const incomplete = (data.pendingStatements || []).filter((row) => row.target === ledger
-      && (!row.date || (cardReport ? row.date >= cardReport.first && row.date <= cardReport.last : row.date.startsWith(month)))
+      && (!row.date || (annual ? row.date.startsWith(year) : cardReport ? row.date >= cardReport.first && row.date <= cardReport.last : row.date.startsWith(month)))
       && !category && !member && (!query || searchKey(row.description).includes(query))
       && (filter === "all" || filter === (row.cardKind === "purchase" ? "expense" : row.cardKind || row.type)));
     const results = entries.filter((item) => (filter === "all" || filter === (item.credit || transactionKind(item)))
@@ -2070,10 +2078,11 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       const closing = card.closings.reduce((latest, date) => date > latest ? date : latest, "");
       const subtitle = closing ? "Hạn thanh toán " + dateName(card.dueDates[closing] || domain.dueDate(closing, card.dueDay))
         : "Chốt ngày " + card.closeDay + " · Thanh toán ngày " + card.dueDay;
-      return '<button class="menu-row" data-ledger="' + key + '">' + glyph("card")
+      return '<div class="card-list-row"><button class="menu-row" data-ledger="' + key + '">' + glyph("card")
         + '<span class="tx-text"><strong>' + enc(card.name) + '</strong><small>' + subtitle + '</small></span>'
         + '<span class="account-list-balance"><strong>' + fmt(Math.abs(debt)) + '</strong><small>'
-        + (debt < 0 ? "Số dư có" : "Dư nợ") + '</small></span>' + svg("right") + '</button>';
+        + (debt < 0 ? "Số dư có" : "Dư nợ") + '</small></span>' + svg("right") + '</button><button class="text-button" data-card-settings="' + card.id
+        + '" aria-label="Sửa thẻ ' + enc(card.name) + '">Sửa thẻ</button></div>';
     }).join("") || '<p class="empty">Chưa có thẻ tín dụng.</p>';
   }
 
@@ -2100,20 +2109,25 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   }
 
   function showClosingDetails() {
-    const card = activeCard();
-    const { closing } = domain.cardCycle(card, cardMonth);
+    const card = data.cards.find((entry) => entry.id === $("card-form").dataset.id);
+      const selectedMonth = $("card-exception-month").value;
+      const period = domain.shiftMonth(selectedMonth, -1);
+    if (!domain.validMonth(selectedMonth)) return error("card-error", "Chọn kỳ sao kê hợp lệ.");
+    const { closing } = domain.cardCycle(card, period);
     $("close-date").value = closing <= today ? closing : "";
-    text("card-closing-month", monthName(displayedMonth()));
+    text("card-closing-month", monthName(selectedMonth));
     updateClosingDue();
     error("close-error");
     $("card-closing-dialog").showModal();
   }
 
   function updateClosingDue() {
-    const card = activeCard();
+    const card = data.cards.find((entry) => entry.id === $("card-form").dataset.id);
+      const selectedMonth = $("card-exception-month").value;
+      const period = domain.shiftMonth(selectedMonth, -1);
     const date = $("close-date").value;
     $("close-due").value = domain.validDate(date) ? card.dueDates[date] || domain.dueDate(date, card.dueDay) : "";
-    $("remove-closing").hidden = date !== domain.cardCycle(card, cardMonth).actual || !date;
+    $("remove-closing").hidden = date !== domain.cardCycle(card, period).actual || !date;
   }
 
   function replaceCard(card) {
@@ -2126,6 +2140,13 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("card-name").value = card ? card.name : "";
     $("card-close-day").value = card ? card.closeDay : "";
     $("card-due-day").value = card ? card.dueDay : "";
+    const key = card ? "card:" + card.id : "";
+    const latest = data.openings.filter((entry) => entry.key === key).sort((a,b) => b.month.localeCompare(a.month))[0];
+    $("card-opening-month").value = latest?.month || today.slice(0,7);
+    $("card-opening-amount").value = latest ? money.format(latest.amount) : "";
+    $("show-card-closing").hidden = !card;
+    $("card-exception-month").value = today.slice(0,7);
+    $("card-exception-fields").hidden = !card;
     $("card-form").dataset.id = card ? card.id : "";
     error("card-error");
     $("card-dialog").showModal();
@@ -2293,10 +2314,17 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   }
 
   function bindAccounts() {
+    $("card-opening-month").onchange = () => {
+      const value = data.openings.find((row) => row.key === "card:" + $("card-form").dataset.id && row.month === $("card-opening-month").value);
+      $("card-opening-amount").value = value ? money.format(value.amount) : "";
+    };
     $("show-card-closing").onclick = showClosingDetails;
     $("close-date").onchange = updateClosingDue;
     $("new-card").onclick = () => openCard();
-    $("edit-card").onclick = () => openCard(activeCard());
+    $("card-list").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-card-settings]");
+      if (button) openCard(data.cards.find((card) => card.id === button.dataset.cardSettings));
+    });
     $("card-purchase").onclick = () => {
       openEditor();
       $("item-card").value = "card:" + cardId;
@@ -2317,14 +2345,16 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("saving-list").onclick = editSaving;
     $("home-saving-list").onclick = editSaving;
     $("remove-closing").onclick = () => {
-      const card = activeCard();
+      const card = data.cards.find((entry) => entry.id === $("card-form").dataset.id);
+      const selectedMonth = $("card-exception-month").value;
+      const period = domain.shiftMonth(selectedMonth, -1);
       const closing = $("close-date").value;
-      if (closing !== domain.cardCycle(card, cardMonth).actual || !closing) return;
+      if (closing !== domain.cardCycle(card, period).actual || !closing) return;
       confirm("Bỏ mốc chốt", "Bỏ mốc chốt đã chọn? Các giao dịch vẫn được giữ.", "Bỏ mốc", async () => {
         const dueDates = { ...card.dueDates };
         const closingMonths = { ...card.closingMonths };
         delete dueDates[closing];
-        delete closingMonths[cardMonth];
+        delete closingMonths[period];
         await replaceCard({ ...card, closingMonths, dueDates, closings: card.closings.filter((date) => date !== closing) });
         $("card-closing-dialog").close();
         render();
@@ -2359,29 +2389,39 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
         closeDay: Number($("card-close-day").value), dueDay: Number($("card-due-day").value) };
       if (!card.name) throw new Error("Nhập tên thẻ.");
       if (old && old.closeDay !== card.closeDay) card.closingMonths = domain.cardCycles(old);
-      await replaceCard(card);
+      const period = $("card-opening-month").value;
+      if (!validDisplayedMonth(period)) throw new Error("Chọn tháng của dư nợ đầu kỳ.");
+      const raw = $("card-opening-amount").value.trim().replace(/^−/, "-");
+      const digits = raw.replace(/\./g, "");
+      if (raw && (!/^-?\d+$/.test(digits) || Math.abs(Number(digits)) > domain.maxAmount)) throw new Error("Nhập dư nợ VND hợp lệ.");
+      const key = "card:" + card.id;
+      const openings = data.openings.filter((row) => row.key !== key || row.month !== period);
+      if (raw) openings.push({ key, month: period, amount: Number(digits) });
+      await persist({ ...data, openings, cards: old ? data.cards.map((row) => row.id === card.id ? card : row) : [...data.cards, card] });
       cardId = card.id;
       $("card-dialog").close();
       if (old && tab === "transactions") text("page-title", card.name);
       render();
     });
     asyncForm("closing-form", "close-error", async () => {
-      const card = activeCard();
+      const card = data.cards.find((entry) => entry.id === $("card-form").dataset.id);
+      const selectedMonth = $("card-exception-month").value;
+      const period = domain.shiftMonth(selectedMonth, -1);
       const date = $("close-date").value;
       if (!domain.validDate(date) || date > today) throw new Error("Chọn ngày chốt không muộn hơn hôm nay.");
       const due = $("close-due").value || domain.dueDate(date, card.dueDay);
       if (!domain.validDate(due) || due <= date) throw new Error("Ngày đến hạn phải sau ngày chốt.");
-      const { previous, actual } = domain.cardCycle(card, cardMonth);
-      const next = domain.cardCycle(card, domain.shiftMonth(cardMonth, 1)).closing;
+      const { previous, actual } = domain.cardCycle(card, period);
+      const next = domain.cardCycle(card, domain.shiftMonth(period, 1)).closing;
       if (date <= previous || date >= next) throw new Error("Ngày chốt phải nằm giữa ngày chốt của kỳ trước và kỳ sau.");
-      if (Object.entries(domain.cardCycles(card)).some(([key, closing]) => key !== cardMonth && closing === date)) {
+      if (Object.entries(domain.cardCycles(card)).some(([key, closing]) => key !== period && closing === date)) {
         throw new Error("Ngày chốt này đã thuộc kỳ sao kê khác.");
       }
       const dueDates = { ...card.dueDates };
       if (actual && actual !== date) delete dueDates[actual];
       dueDates[date] = due;
       const closings = [...new Set([...card.closings.filter((value) => value !== actual), date])];
-      await replaceCard({ ...card, closings, closingMonths: { ...card.closingMonths, [cardMonth]: date }, dueDates });
+      await replaceCard({ ...card, closings, closingMonths: { ...card.closingMonths, [period]: date }, dueDates });
       transactionPage = 0;
       $("card-closing-dialog").close();
       render();
@@ -2578,7 +2618,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
 
   function renderPeriod() {
     const card = ledger.startsWith("card:");
-    $("card-period-range").hidden = $("card-period-actions").hidden = $("card-ledger-actions").hidden = !card;
+    $("card-period-range").hidden = $("card-ledger-actions").hidden = !card;
     $("statement").hidden = !card;
     $("ledger-filters").classList.toggle("is-card", card);
     for (const button of $("ledger-filters").querySelectorAll("[data-card-filter]")) button.hidden = !card;
@@ -2587,7 +2627,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     text("account-archive", card ? "Ẩn thẻ" : "Ẩn tài khoản");
     const period = displayedMonth();
     const anchor = domain.latestOpening(data.openings, ledger, period);
-    text("period-edit", card ? "Nhập dư nợ đầu tháng" : "Nhập số dư đầu kỳ");
+    $("period-edit").hidden = card;
     if (card) {
       const selected = activeCard();
       let opening = "";
@@ -3157,6 +3197,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("ledger-back").dataset.tab = card ? "cards" : "account-list";
     text("ledger-back-label", card ? "Thẻ tín dụng" : "Tài khoản");
     $("ledger-back").setAttribute("aria-label", card ? "Quay về Thẻ tín dụng" : "Quay về Tài khoản");
+    $("ledger-scope").value = "month";
     $("query").value = "";
     $("category-filter").value = "";
     $("member-filter").value = "";
@@ -3241,6 +3282,16 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     } catch (err) { error("opening-error", err.message); }
     finally { $("opening-remove").disabled = false; }
   };
+  $("ledger-scope").onchange = () => {
+    const current = displayedMonth().slice(0,4);
+    const years = new Set([current, today.slice(0,4)]);
+    for (const item of itemsInLedger(ledger, data.items)) years.add(item.date.slice(0,4));
+    for (const row of data.pendingStatements || []) if (row.target === ledger && row.date) years.add(row.date.slice(0,4));
+    $("ledger-year").replaceChildren(...[...years].sort().reverse().map((y) => new Option(y,y)));
+    $("ledger-year").value = current;
+    resetItemResults();
+  };
+  $("ledger-year").onchange = resetItemResults;
   $("query").oninput = resetItemResults;
   function stepTransactionPage(delta) {
     transactionPage += delta;
@@ -49972,10 +50023,6 @@ function page(data, removedUnassigned = 0) {
           <div><dt id="period-ending-label">Số dư cuối kỳ</dt><dd id="period-ending"></dd></div>
         </dl>
         <div class="card-period-facts" id="statement" hidden></div>
-        <div class="period-actions" id="card-period-actions" hidden>
-          <button class="text-button" id="show-card-closing">Chốt sao kê</button>
-          <button class="text-button muted-button" id="edit-card">Sửa thẻ</button>
-        </div>
         <div class="period-actions">
           <button class="text-button" id="period-edit">Nhập số dư đầu kỳ</button>
           <button class="text-button muted-button" id="account-archive">Ẩn tài khoản</button>
@@ -49984,6 +50031,10 @@ function page(data, removedUnassigned = 0) {
       <div class="account-actions card-ledger-actions" id="card-ledger-actions" hidden>
         <button class="secondary" id="card-purchase">Ghi khoản chi</button>
         <button class="secondary" id="ledger-credit">Trả thẻ / hoàn tiền</button>
+      </div>
+      <div class="field-pair">
+        <select id="ledger-scope" aria-label="Khoảng thời gian giao dịch"><option value="month">Theo tháng</option><option value="year">Cả năm</option></select>
+        <select id="ledger-year" aria-label="Năm giao dịch" hidden></select>
       </div>
       <div class="ledger-controls">
         <div class="search"><span data-icon="search"></span><input id="query" type="search" aria-label="Tìm giao dịch" placeholder="Tìm giao dịch"></div>
@@ -50270,6 +50321,12 @@ function page(data, removedUnassigned = 0) {
     <div class="field"><label for="card-close-day">Ngày chốt định kỳ</label><input id="card-close-day" type="number" min="1" max="31" required></div>
     <div class="field"><label for="card-due-day">Ngày đến hạn định kỳ</label><input id="card-due-day" type="number" min="1" max="31" required></div>
     <p class="empty">Giao dịch từ ngày chốt thuộc kỳ tiếp theo. Hạn thanh toán là ngày đã chọn đầu tiên sau ngày chốt. Tháng ngắn dùng ngày cuối tháng.</p>
+    <div class="field"><label for="card-opening-month">Tháng ghi dư nợ đầu kỳ</label><input id="card-opening-month" type="month" required></div>
+    <div class="field"><label for="card-opening-amount">Dư nợ đầu tháng (₫)</label><input id="card-opening-amount" placeholder="0" maxlength="20"></div>
+    <details id="card-exception-fields"><summary>Điều chỉnh ngày chốt của một kỳ</summary>
+      <label for="card-exception-month">Kỳ sao kê</label><input id="card-exception-month" type="month">
+      <button type="button" class="text-button" id="show-card-closing">Chốt sao kê</button>
+    </details>
     <p id="card-error" class="error" role="alert" hidden></p><button class="primary">Lưu thẻ</button>
   </form>
 </dialog>
