@@ -463,8 +463,23 @@ function model() {
         budgets[month][key] = amount;
       }
     }
+    const pendingStatements = list(input.pendingStatements, maxRows).map((row) => {
+      if (!object(row) || !/^(bank|card):[a-zA-Z0-9-]{1,80}$/.test(row.target)
+          || typeof row.date !== "string" || (row.date && !validDate(row.date))
+          || (row.amount !== 0 && !isAmount(row.amount)) || typeof row.description !== "string" || row.description.length > 200
+          || !["", "income", "expense"].includes(row.type) || !["", "purchase", "payment", "refund"].includes(row.cardKind)
+          || (row.purpose && !own(purposes, row.purpose))) invalid();
+      validateImportId(row.key, imports);
+      if (!row.key) invalid();
+      return { target: row.target, key: row.key, date: row.date, amount: row.amount, description: row.description,
+        type: row.type, cardKind: row.cardKind, purpose: row.purpose || "", category: String(row.category || "other").slice(0,80),
+        member: String(row.member || "").slice(0,80), choices: list(row.choices, 2000).map((choice) => {
+          if (!object(choice) || !isAmount(choice.amount)) invalid();
+          return { amount: choice.amount };
+        }) };
+    });
     return { version: 1, items, budgets, cards, savings, people, accounts, openings, archivedPeople, deletedDefaultMembers, archivedAccounts,
-      customCategories, deletedDefaultCategories };
+      customCategories, deletedDefaultCategories, ...(pendingStatements.length ? { pendingStatements } : {}) };
   }
   function deletePerson(ledger, id, historyId) {
     const deletedDefaultMembers = ledger.deletedDefaultMembers || [];
@@ -2606,6 +2621,10 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   }
 
   function render() {
+    const pendingCount = (data.pendingStatements || []).filter((row) => row.target === ledger).length;
+    $("open-pending").hidden = tab !== "transactions" || !pendingCount;
+    text("open-pending", "Chờ phân loại (" + pendingCount + ")");
+
     if (tab === "categories") return renderCategories();
     if (tab === "cards") return renderCardList();
     if (tab === "savings") return renderSavings();
@@ -3573,6 +3592,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   function bankExisting() {
     const ids = new Set(data.items.map((row) => row.importId).filter(Boolean));
     for (const card of data.cards) for (const credit of card.credits) if (credit.importId) ids.add(credit.importId);
+    for (const row of data.pendingStatements || []) ids.add(row.key);
     return ids;
   }
   const statementOptions = (choices) => choices.map(([id, label]) =>
@@ -3684,6 +3704,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const knownRows = card ? existingCardRows(card) : null;
     const seen = new Map();
     for (const row of bankRows) {
+      if (row.fromPending) continue;
       const source = card || row.image ? bankTarget + "/" + current : current;
       const rawDate = row.rawDate ?? row.date;
       const key = (row.image ? "bank-image-" : "bank-") + fingerprint([source, rawDate, row.rawType, row.rawAmount, row.rawNote,
@@ -3787,8 +3808,9 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const card = statementCard();
     const imported = data.items.reduce((count, item) => count + Number(isStatementImport(item, bankTarget)), 0)
       + (card ? card.credits.filter((credit) => credit.importId).length : 0);
-    text("bank-imported-count", imported + " giao dịch");
-    $("remove-bank-imports").disabled = bankWorking || !imported;
+    const pendingCount = (data.pendingStatements || []).filter((row) => row.target === bankTarget).length;
+    text("bank-imported-count", (imported + pendingCount) + " giao dịch");
+    $("remove-bank-imports").disabled = bankWorking || !(imported + pendingCount);
     const activePeople = new Set(personOptions().map(([id]) => id));
     for (const row of bankRows) if (row.member && !activePeople.has(row.member)) row.member = "";
     updateBankSelection();
@@ -3800,7 +3822,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       '<article class="panel bank-row" data-bank-row="' + (start + offset) + '">'
       + '<label class="check"><input type="checkbox" data-key="selected"' + (row.selected ? ' checked' : '') + (row.duplicate ? ' disabled' : '')
       + '> ' + (row.image ? 'Chọn dòng' : dateName(row.date)) + (row.duplicate ? ' · Đã nhập với tên nguồn này' : '') + '</label>'
-      + (row.image ? '<label>Ngày giao dịch<input type="date" min="1900-01-01" max="2999-12-31" data-key="date" value="' + enc(row.date) + '"></label>' : '')
+      + (row.image || row.fromPending ? '<label>Ngày giao dịch<input type="date" min="1900-01-01" max="2999-12-31" data-key="date" value="' + enc(row.date) + '"></label>' : '')
       + '<label>Nội dung<input data-key="description" maxlength="200" value="' + enc(row.description) + '"></label>'
       + (row.choices.length ? '<p class="empty">Số nhận dạng trên dòng ' + (row.image ? 'ảnh' : 'PDF') + ': '
         + row.choices.map((choice) => fmt(choice.amount)).join(" · ") + '. Có thể gồm số dư.</p>' : '')
@@ -3844,7 +3866,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("bank-destination").hidden = false;
     text("bank-destination", "Nhập vào " + ledgerName(next));
     text("bank-help", card ? "Đối chiếu số tiền bằng VND và loại giao dịch. Với ảnh hoặc PDF, tích từng dòng muốn lưu."
-      : "Đối chiếu với sao kê gốc. Với ảnh hoặc PDF, kiểm tra số tiền, chọn loại giao dịch và tích từng dòng muốn lưu.");
+      : "Đối chiếu với sao kê gốc. Với ảnh hoặc PDF, chọn các dòng muốn lưu. Dòng thiếu thông tin sẽ vào Chờ phân loại.");
     if (card) { bankSource = null; bankIdentity(); }
     error("bank-error");
     text("bank-import-status", "");
@@ -3852,6 +3874,14 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     renderBankRows();
     $("bank-dialog").showModal();
   }
+  $("open-pending").onclick = () => {
+    openStatement(ledger);
+    bankRows = (data.pendingStatements || []).filter((row) => row.target === ledger).map((row) =>
+      ({ ...row, fromPending: true, selected: true, userSelected: true, reason: "", rawType: row.type }));
+    bankPage = 0;
+    text("bank-file-name", "Dòng đã lưu chờ phân loại");
+    renderBankRows();
+  };
   $("open-bank").onclick = () => openStatement(ledger);
   $("remove-bank-imports").onclick = () => {
     const key = bankTarget;
@@ -3859,7 +3889,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const before = data;
     const imports = before.items.filter((item) => isStatementImport(item, key));
     const cardImports = card ? card.credits.filter((credit) => credit.importId) : [];
-    const count = imports.length + cardImports.length;
+    const count = imports.length + cardImports.length + (data.pendingStatements || []).filter((row) => row.target === key).length;
     if (bankWorking || !count) return;
     const importedTransfers = new Set(imports.map((item) => item.transferId).filter(Boolean));
     const importedIds = new Set(imports.map((item) => item.id));
@@ -3892,7 +3922,8 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
         });
         return { ...entry, credits };
       });
-      await persist({ ...data, items, savings, cards });
+      await persist({ ...data, items, savings, cards, pendingStatements: (data.pendingStatements || []).filter((row) => row.target !== key) });
+      bankRows = bankRows.filter((row) => !row.fromPending);
       bankSource = null;
       bankIdentity();
       renderBankRows();
@@ -4033,19 +4064,20 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     if (!$("bank-source").value.trim()) throw new Error("Nhập tên ngân hàng hoặc tài khoản. Dùng cùng tên ở lần nhập sau để nhận diện trùng.");
     bankIdentity();
     const known = bankExisting();
-    const chosen = bankRows.filter((row) => row.selected && !known.has(row.key));
+    const chosen = bankRows.filter((row) => row.selected && (row.fromPending || !known.has(row.key)));
     if (!chosen.length) throw new Error("Chọn ít nhất một dòng mới.");
     const card = statementCard();
     const items = [];
     const credits = [];
+    const pending = [];
     for (const row of chosen) {
       if (!domain.validDate(row.date) || !row.type || !domain.isAmount(row.amount) || (card && (!row.cardKind || row.date > today))
           || (relatedPurpose(row.purpose) && (!row.member || row.member === "shared"))) {
-        bankPage = Math.floor(bankRows.indexOf(row) / BANK_PAGE_SIZE);
-        renderBankRows();
-        const requirements = card ? "chọn loại giao dịch thẻ, số tiền và ngày đã phát sinh."
-          : "chọn loại giao dịch, kiểm tra ngày và số tiền. Với khoản vay hoặc khoản hộ, hãy chọn người liên quan.";
-        throw new Error("Kiểm tra dòng ngày " + dateName(row.date) + ": " + requirements);
+        pending.push({ target: bankTarget, key: row.key, date: domain.validDate(row.date) ? row.date : "",
+          amount: domain.isAmount(row.amount) ? row.amount : 0, description: row.description.trim().slice(0,200),
+          type: row.type || "", purpose: row.purpose, cardKind: row.cardKind || "", category: row.category,
+          member: row.member, choices: row.choices.filter((choice) => domain.isAmount(choice.amount)) });
+        continue;
       }
       const entry = { id: uid(), amount: row.amount, date: row.date, note: row.description.trim(), importId: row.key };
       if (card && row.cardKind !== "purchase") credits.push({ ...entry, kind: row.cardKind });
@@ -4058,8 +4090,11 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     }
     const cards = credits.length ? data.cards.map((entry) => entry.id === card.id
       ? { ...card, credits: [...card.credits, ...credits] } : entry) : data.cards;
-    await persist({ ...data, items: [...data.items, ...items], cards });
-    showTransactionDate(chosen.map((row) => row.date).sort().pop(), bankTarget);
+    const replaced = new Set(chosen.filter((row) => row.fromPending).map((row) => row.key));
+    const pendingStatements = [...(data.pendingStatements || []).filter((row) => !replaced.has(row.key)), ...pending];
+    await persist({ ...data, items: [...data.items, ...items], cards, pendingStatements });
+    const lastDate = chosen.map((row) => row.date).filter(domain.validDate).sort().pop();
+    if (lastDate) showTransactionDate(lastDate, bankTarget);
     transactionPage = 0;
     bankRows = [];
     bankPage = 0;
@@ -4068,7 +4103,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     renderBankRows();
     $("bank-dialog").close();
     render();
-    notice("Đã nhập " + chosen.length + " giao dịch.");
+    notice("Đã lưu " + chosen.length + " dòng." + (pending.length ? " Chờ phân loại: " + pending.length + " dòng." : ""));
   });
 
   bindAccounts();
@@ -49799,6 +49834,7 @@ function page(data, removedUnassigned = 0) {
   <button class="back" id="ledger-back" data-tab="account-list" aria-label="Quay về Tài khoản" hidden><span data-icon="left"></span><span id="ledger-back-label">Tài khoản</span></button>
   <header class="page-header">
     <h1 id="page-title" tabindex="-1">Sổ Thu Chi</h1>
+    <button class="secondary" id="open-pending" hidden>Chờ phân loại</button>
     <button class="secondary" id="open-bank" hidden><span class="download-icon" data-icon="upload"></span> Nhập sao kê</button>
     <button class="secondary" id="new-account" hidden>Thêm tài khoản</button>
     <button class="secondary" id="new-card" hidden>Thêm thẻ</button>
