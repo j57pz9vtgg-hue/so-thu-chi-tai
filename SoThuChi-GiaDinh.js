@@ -3524,10 +3524,13 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   refreshPeople();
   const BANK_PAGE_SIZE = 20;
   const bankReader = getStatementReader(domain.validDate, domain.isAmount, searchKey, getOcr);
-  let bankRows = [], bankPage = 0, bankFile = "", bankWorking = false, bankSource = "";
+  let bankRows = [], bankPage = 0, bankWorking = false, bankSource = "";
   let bankReadGeneration = 0;
   let bankReadAbort;
-  let bankImageUrl;
+  const bankImageUrls = [];
+  $("bank-preview-file").onchange = () => {
+    $("bank-image-preview").src = bankImageUrls[$("bank-preview-file").selectedIndex];
+  };
   let finishPasswordPrompt;
 
   function setBankWorking(active) {
@@ -3536,8 +3539,10 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("pick-bank-file").disabled = $("pick-bank-image").disabled = active;
   }
   function clearBankImage() {
-    if (bankImageUrl) URL.revokeObjectURL(bankImageUrl);
-    bankImageUrl = undefined;
+    for (const url of bankImageUrls) URL.revokeObjectURL(url);
+    bankImageUrls.length = 0;
+    $("bank-preview-file").replaceChildren();
+    $("bank-preview-file").hidden = true;
     $("bank-image-preview").removeAttribute("src");
     $("bank-original-image").open = false;
     $("bank-original-image").hidden = true;
@@ -3709,10 +3714,12 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       const rawDate = row.rawDate ?? row.date;
       const key = (row.image ? "bank-image-" : "bank-") + fingerprint([source, rawDate, row.rawType, row.rawAmount, row.rawNote,
         row.choices.map((x) => x.amount).join(",")].join("\n"));
-      const occurrence = (seen.get(key) || 0) + 1;
-      seen.set(key, occurrence);
+      const occurrenceKey = row.fileIndex + "/" + key;
+      const occurrence = (seen.get(occurrenceKey) || 0) + 1;
+      seen.set(occurrenceKey, occurrence);
       row.key = key + "-" + occurrence;
       row.duplicate = existing.has(row.key);
+      existing.add(row.key);
       row.cardMatch = !row.image && Boolean(knownRows?.has(statementRowKey(row.date, row.amount, row.cardKind)));
       row.selected = !row.duplicate && (row.userSelected ?? (!row.image && !row.manual && !row.cardMatch && Boolean(card ? row.cardKind : row.type)));
     }
@@ -3820,8 +3827,9 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const start = bankPage * BANK_PAGE_SIZE;
     $("bank-rows").innerHTML = bankRows.slice(start, start + BANK_PAGE_SIZE).map((row, offset) =>
       '<article class="panel bank-row" data-bank-row="' + (start + offset) + '">'
+      + (row.fileLabel ? '<p class="empty">' + enc(row.fileLabel) + '</p>' : '')
       + '<label class="check"><input type="checkbox" data-key="selected"' + (row.selected ? ' checked' : '') + (row.duplicate ? ' disabled' : '')
-      + '> ' + (row.image ? 'Chọn dòng' : dateName(row.date)) + (row.duplicate ? ' · Đã nhập với tên nguồn này' : '') + '</label>'
+      + '> ' + (row.image ? 'Chọn dòng' : dateName(row.date)) + (row.duplicate ? ' · Trùng dòng đã nhập hoặc dòng trong lần chọn này' : '') + '</label>'
       + (row.image || row.fromPending ? '<label>Ngày giao dịch<input type="date" min="1900-01-01" max="2999-12-31" data-key="date" value="' + enc(row.date) + '"></label>' : '')
       + '<label>Nội dung<input data-key="description" maxlength="200" value="' + enc(row.description) + '"></label>'
       + (row.choices.length ? '<p class="empty">Số nhận dạng trên dòng ' + (row.image ? 'ảnh' : 'PDF') + ': '
@@ -3934,63 +3942,76 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   $("pick-bank-file").onclick = () => $("bank-file").click();
   $("pick-bank-image").onclick = () => $("bank-image").click();
   $("bank-file").onchange = $("bank-image").onchange = async (event) => {
-    const file = event.target.files[0];
+    const files = Array.from(event.target.files);
     event.target.value = "";
-    if (!file || bankWorking) return;
+    if (!files.length || bankWorking) return;
     const generation = ++bankReadGeneration;
-    const isImage = bankReader.imageFile(file);
     const controller = new AbortController();
     bankReadAbort = controller;
     setBankWorking(true);
     clearBankImage();
     bankRows = [];
     bankPage = 0;
-    text("bank-file-name", (isImage ? "Đang đọc ảnh " : "Đang đọc ") + file.name + "…");
     error("bank-error");
     renderBankRows();
+    const failures = [];
+    const collected = [];
+    const card = isCardStatement();
+    const history = collectHistory();
+    let skippedTotal = 0;
+    let completed = 0;
     try {
-      const card = isCardStatement();
-      const result = await bankReader.read(file, card, {
-        requestPassword: (incorrect) => requestPdfPassword(incorrect, generation),
-        signal: controller.signal,
-        onProgress(fraction) {
-          if (generation === bankReadGeneration && Number.isFinite(fraction)) {
-            text("bank-file-name", "Đang đọc ảnh trên máy · " + Math.round(fraction * 100) + "%");
+      for (const [index, file] of files.entries()) {
+        text("bank-file-name", "Đang đọc " + (index + 1) + "/" + files.length + " · " + file.name);
+        try {
+          const result = await bankReader.read(file, card, {
+            requestPassword: (incorrect) => {
+              text("pdf-password-title", "Mở sao kê PDF · " + file.name);
+              return requestPdfPassword(incorrect, generation);
+            },
+            signal: controller.signal,
+            onProgress(fraction) {
+              if (generation === bankReadGeneration && Number.isFinite(fraction)) {
+                text("bank-file-name", "Đang đọc ảnh trên máy · " + Math.round(fraction * 100) + "%");
+              }
+            },
+          });
+          if (generation !== bankReadGeneration) return;
+          if (!result) {
+            failures.push(file.name + ": Đã hủy mở tệp PDF.");
+            continue;
           }
-        },
-      });
-      if (generation !== bankReadGeneration) return;
-      if (!result) {
-        text("bank-file-name", "Đã hủy mở tệp PDF.");
-        return;
+          const { found, skipped } = result;
+          if (bankReader.imageFile(file)) {
+            bankImageUrls.push(URL.createObjectURL(file));
+            $("bank-preview-file").add(new Option(file.name));
+            $("bank-preview-file").hidden = bankImageUrls.length === 1;
+            $("bank-image-preview").src = bankImageUrls[0];
+            $("bank-original-image").hidden = false;
+          }
+          const entries = found.map((row) => {
+            const cardKind = card ? suggestCardKind(row) : "";
+            const type = card ? (cardKind === "purchase" ? "expense" : cardKind ? "income" : "") : row.type;
+            const suggestion = suggest(row.description, type, history);
+            return { ...row, fileIndex: index, fileLabel: files.length > 1 ? file.name : "", choices: row.choices || [], rawDate: row.date, rawNote: row.description, rawType: row.type, rawAmount: row.amount,
+              type, cardKind, category: suggestion.category, member: "", purpose: "",
+              reason: card && !cardKind ? "Xác nhận loại giao dịch theo sao kê." : card && type === "income" ? "" : suggestion.reason };
+          });
+          collected.push(...entries);
+          skippedTotal += skipped || 0;
+          completed++;
+        } catch (err) {
+          if (generation !== bankReadGeneration) return;
+          failures.push(file.name + ": " + (err.message || "Không thể đọc sao kê."));
+        }
       }
-      const { found, skipped } = result;
-      if (isImage) {
-        bankImageUrl = URL.createObjectURL(file);
-        $("bank-image-preview").src = bankImageUrl;
-        $("bank-original-image").hidden = false;
-      }
-      bankFile = file.name;
+      bankRows = collected;
       bankSource = null;
-      const history = collectHistory();
-      bankRows = found.map((row) => {
-        const cardKind = card ? suggestCardKind(row) : "";
-        const type = card ? (cardKind === "purchase" ? "expense" : cardKind ? "income" : "") : row.type;
-        const suggestion = suggest(row.description, type, history);
-        return { ...row, choices: row.choices || [], rawDate: row.date, rawNote: row.description, rawType: row.type, rawAmount: row.amount,
-          type, cardKind, category: suggestion.category, member: "", purpose: "",
-          reason: card && !cardKind ? "Xác nhận loại giao dịch theo sao kê." : card && type === "income" ? "" : suggestion.reason };
-      });
       bankIdentity();
-      text("bank-file-name", bankFile + " · " + found.length + " dòng nhận dạng" +
-        (skipped ? " · " + skipped + " dòng/trang cần đối chiếu vì thiếu dữ liệu" : ""));
-      if (found.some((row) => row.manual)) notice(isImage ? "Đối chiếu ảnh gốc và tích chọn từng dòng cần lưu."
-        : "Với PDF, đối chiếu số tiền và tích chọn từng dòng cần lưu.");
-    } catch (err) {
-      if (generation === bankReadGeneration) {
-        text("bank-file-name", "");
-        error("bank-error", err.message || "Không thể đọc sao kê.");
-      }
+      text("bank-file-name", (files.length === 1 ? files[0].name : completed + "/" + files.length + " tệp")
+        + " · " + bankRows.length + " dòng nhận dạng" + (skippedTotal ? " · " + skippedTotal + " dòng/trang cần đối chiếu" : "")
+        + (failures.some((msg) => msg.includes("Đã hủy")) ? " · Đã hủy mở tệp PDF." : ""));
+      if (failures.length) error("bank-error", failures.join(" · "));
     } finally {
       if (generation === bankReadGeneration) {
         bankReadAbort = undefined;
@@ -4098,7 +4119,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     transactionPage = 0;
     bankRows = [];
     bankPage = 0;
-    bankFile = "";
+    clearBankImage();
     text("bank-file-name", "");
     renderBankRows();
     $("bank-dialog").close();
@@ -50152,11 +50173,11 @@ function page(data, removedUnassigned = 0) {
     <p class="empty" id="bank-destination" hidden></p>
     <div class="field"><label for="bank-source" id="bank-source-label">Tên ngân hàng hoặc tài khoản</label><input id="bank-source" maxlength="80" placeholder="Ví dụ ACB lương vợ" required></div>
     <div class="bank-file-actions">
-      <button class="secondary" id="pick-bank-file" type="button">Chọn Excel, CSV hoặc PDF</button>
+      <button class="secondary" id="pick-bank-file" type="button">Chọn một hoặc nhiều tệp</button>
       <button class="secondary" id="pick-bank-image" type="button">Chọn ảnh sao kê</button>
     </div>
-    <input type="file" id="bank-file" accept=".xlsx,.csv,.pdf" hidden>
-    <input type="file" id="bank-image" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
+    <input type="file" id="bank-file" multiple accept=".xlsx,.csv,.pdf,.png,.jpg,.jpeg,.webp" hidden>
+    <input type="file" id="bank-image" multiple accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
     <details class="group bank-history" id="bank-history">
       <summary class="summary-line">Sao kê đã nhập<span class="bank-history-count" id="bank-imported-count"></span><span class="disclosure-arrow" data-icon="right"></span></summary>
       <div class="report-content">
@@ -50167,6 +50188,7 @@ function page(data, removedUnassigned = 0) {
     <p class="empty" id="bank-file-name" role="status"></p>
     <details class="group" id="bank-original-image" hidden>
       <summary class="summary-line">Xem ảnh gốc<span class="disclosure-arrow" data-icon="right"></span></summary>
+      <select id="bank-preview-file" aria-label="Chọn ảnh gốc" hidden></select>
       <img id="bank-image-preview" alt="Ảnh sao kê đã chọn">
     </details>
     <p class="empty" id="bank-help"></p>
