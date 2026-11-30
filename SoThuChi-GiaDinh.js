@@ -839,6 +839,8 @@ dialog::backdrop { background: #15201a78; }
 .check input { padding: 0; width: 20px; min-height: 20px; accent-color: var(--dark); }
 #saving-schedule { margin-bottom: 10px; }
 .bank-toolbar { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 7px 0; border-bottom: 1px solid var(--line); }
+.bank-selection-actions { display: grid; grid-template-columns: 2fr 3fr; gap: 6px; }
+.bank-selection-actions button { min-width: 0; padding-inline: 6px; }
 .bank-toolbar p { margin: 0 0 5px; }
 .bank-duplicate-status { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .bank-history-count { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -3511,6 +3513,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
 
   function setBankWorking(active) {
     bankWorking = active;
+    updateBankSelection();
     $("pick-bank-file").disabled = $("pick-bank-image").disabled = active;
   }
   function clearBankImage() {
@@ -3764,6 +3767,22 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     if (classified) bankCategory(row, category);
     updateStatementRowHint(element, row);
   }
+  function updateBankSelection() {
+    const selected = bankRows.reduce((sum, row) => sum + Number(row.selected && !row.duplicate), 0);
+    text("bank-selected", selected + " / " + bankRows.length + " dòng đã chọn");
+    $("bank-save").disabled = bankWorking || !selected;
+    const eligible = bankRows.filter((row) => !row.duplicate).length;
+    $("bank-select-all").disabled = bankWorking || !eligible;
+    text("bank-select-all", eligible && selected === eligible ? "Bỏ chọn tất cả" : "Chọn tất cả");
+  }
+  $("bank-select-all").onclick = () => {
+    const select = bankRows.some((row) => !row.duplicate && !row.selected);
+    for (const row of bankRows) {
+      if (!row.duplicate) row.userSelected = row.selected = select;
+    }
+    for (const checkbox of $("bank-rows").querySelectorAll('[data-key="selected"]:enabled')) checkbox.checked = select;
+    updateBankSelection();
+  };
   function renderBankRows() {
     const card = statementCard();
     const imported = data.items.reduce((count, item) => count + Number(isStatementImport(item, bankTarget)), 0)
@@ -3772,9 +3791,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("remove-bank-imports").disabled = bankWorking || !imported;
     const activePeople = new Set(personOptions().map(([id]) => id));
     for (const row of bankRows) if (row.member && !activePeople.has(row.member)) row.member = "";
-    const selected = bankRows.reduce((sum, row) => sum + Number(row.selected && !row.duplicate), 0);
-    text("bank-selected", selected + " / " + bankRows.length + " dòng đã chọn");
-    $("bank-save").disabled = bankWorking || !selected;
+    updateBankSelection();
     $("bank-back").disabled = bankPage === 0;
     $("bank-forward").disabled = (bankPage + 1) * BANK_PAGE_SIZE >= bankRows.length;
     text("bank-page", bankRows.length ? "Trang " + (bankPage + 1) + "/" + Math.ceil(bankRows.length / BANK_PAGE_SIZE) : "");
@@ -3962,8 +3979,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     switch (field.dataset.key) {
       case "selected":
         row.selected = row.userSelected = field.checked;
-        text("bank-selected", bankRows.filter((entry) => entry.selected && !entry.duplicate).length + " / " + bankRows.length + " dòng đã chọn");
-        $("bank-save").disabled = bankWorking || !bankRows.some((entry) => entry.selected && !entry.duplicate);
+        updateBankSelection();
         break;
       case "amount": row.amount = amountFrom(field.value); break;
       case "description": row.description = field.value; break;
@@ -50121,7 +50137,10 @@ function page(data, removedUnassigned = 0) {
     <div class="bank-toolbar">
       <p id="bank-selected" role="status"></p>
       <p class="bank-duplicate-status" id="bank-duplicate-status" role="status" hidden></p>
-      <button class="primary" id="bank-save" disabled>Lưu các dòng đã chọn</button>
+      <div class="bank-selection-actions">
+        <button class="secondary" id="bank-select-all" type="button" disabled>Chọn tất cả</button>
+        <button class="primary" id="bank-save" disabled>Lưu các dòng đã chọn</button>
+      </div>
       <p class="error" id="bank-error" role="alert" hidden></p>
     </div>
     <div id="bank-rows"></div>
