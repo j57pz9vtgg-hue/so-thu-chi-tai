@@ -50479,7 +50479,7 @@ function openStore(fm, domain) {
       }
     }
     if (records.length) return records.sort((a, b) => b.revision - a.revision)[0];
-    if (found) throw new Error("Không đọc được sổ đã lưu. Giữ lại thư mục SoThuChi để phục hồi dữ liệu.");
+    if (found) throw new Error("Không đọc được sổ đã lưu. Giữ lại thư mục SoThuChi-V2 để phục hồi dữ liệu.");
     return { revision: 0, data: domain.validate({ version: 1, items: [], budgets: {} }) };
   }
 
