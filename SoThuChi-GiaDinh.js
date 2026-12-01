@@ -2484,8 +2484,10 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       await persist({ ...data, cards, items });
       $("credit-dialog").close();
       $("editor").close();
-      showTransactionDate(date, "card:" + card.id);
-      transactionPage = 0;
+      if (tab !== "transactions" || !(editingCredit || convertingPayment || convertingCharge)) {
+        showTransactionDate(date, "card:" + card.id);
+        transactionPage = 0;
+      }
       render();
       notice("Đã lưu giao dịch thẻ.");
     });
@@ -2534,7 +2536,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       await persist({ ...data, savings, items });
       $("saving-dialog").close();
       $("editor").close();
-      if (source && tab === "transactions" && ledger === source) {
+      if (source && tab === "transactions" && ledger === source && !editingSaving && !convertingSaving) {
         month = start.slice(0, 7);
         transactionPage = 0;
       }
@@ -3019,8 +3021,10 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("save-item").disabled = true;
     try {
       await persist({ ...data, items });
-      showTransactionDate(date);
-      transactionPage = 0;
+      if (tab !== "transactions" || !(editing || editingTransfer)) {
+        showTransactionDate(date);
+        transactionPage = 0;
+      }
       $("editor").close();
       render();
       notice(message);
@@ -4204,8 +4208,10 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     const pendingStatements = [...(data.pendingStatements || []).filter((row) => !replaced.has(row.key)), ...pending];
     await persist({ ...data, items: [...data.items, ...items], cards, pendingStatements });
     const lastDate = chosen.map((row) => row.date).filter(domain.validDate).sort().pop();
-    if (lastDate) showTransactionDate(lastDate, bankTarget);
-    transactionPage = 0;
+    if (!chosen.every((row) => row.fromPending)) {
+      if (lastDate) showTransactionDate(lastDate, bankTarget);
+      transactionPage = 0;
+    }
     bankRows = [];
     bankPage = 0;
     clearBankImage();
