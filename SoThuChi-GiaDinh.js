@@ -856,7 +856,10 @@ dialog::backdrop { background: #15201a78; }
 .bank-toolbar { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 7px 0; border-bottom: 1px solid var(--line); }
 .bank-selection-actions { display: grid; grid-template-columns: 2fr 3fr; gap: 6px; }
 .bank-selection-actions button { min-width: 0; padding-inline: 6px; }
-.card-list-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+.card-list-row { padding-block: 4px; }
+.card-list-actions { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
+.card-list-actions button { min-height: 44px; }
+.card-list-actions button + button { border-left: 1px solid var(--line); }
 .bank-toolbar p { margin: 0 0 5px; }
 .bank-duplicate-status { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .bank-history-count { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -2082,8 +2085,9 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
       return '<div class="card-list-row"><button class="menu-row" data-ledger="' + key + '">' + glyph("card")
         + '<span class="tx-text"><strong>' + enc(card.name) + '</strong><small>' + subtitle + '</small></span>'
         + '<span class="account-list-balance"><strong>' + fmt(Math.abs(debt)) + '</strong><small>'
-        + (debt < 0 ? "Số dư có" : "Dư nợ") + '</small></span>' + svg("right") + '</button><button class="text-button" data-card-settings="' + card.id
-        + '" aria-label="Sửa thẻ ' + enc(card.name) + '">Sửa thẻ</button></div>';
+        + (debt < 0 ? "Số dư có" : "Dư nợ") + '</small></span>' + svg("right") + '</button><div class="card-list-actions"><button class="text-button" data-card-settings="' + card.id
+        + '" aria-label="Sửa thẻ ' + enc(card.name) + '">Sửa thẻ</button><button class="text-button muted-button" data-hide-card="' + card.id
+        + '" aria-label="Ẩn thẻ ' + enc(card.name) + '">Ẩn thẻ</button></div></div>';
     }).join("") || '<p class="empty">Chưa có thẻ tín dụng.</p>';
   }
 
@@ -2323,6 +2327,8 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("close-date").onchange = updateClosingDue;
     $("new-card").onclick = () => openCard();
     $("card-list").addEventListener("click", (event) => {
+      const hide = event.target.closest("[data-hide-card]");
+      if (hide) return archiveLedger("card:" + hide.dataset.hideCard);
       const button = event.target.closest("[data-card-settings]");
       if (button) openCard(data.cards.find((card) => card.id === button.dataset.cardSettings));
     });
@@ -2625,7 +2631,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     for (const button of $("ledger-filters").querySelectorAll("[data-card-filter]")) button.hidden = !card;
     for (const button of $("ledger-filters").querySelectorAll("[data-account-filter]")) button.hidden = card;
     text("ledger-expense-filter", card ? "Chi thẻ" : "Chi");
-    text("account-archive", card ? "Ẩn thẻ" : "Ẩn tài khoản");
+    $("account-archive").parentElement.hidden = card;
     const period = displayedMonth();
     const anchor = domain.latestOpening(data.openings, ledger, period);
     $("period-edit").hidden = card;
@@ -3208,8 +3214,8 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     go("transactions");
   }
   $("ledger-credit").onclick = () => { cardId = ledger.slice(5); openCredit(); };
-  $("account-archive").onclick = () => {
-    const key = ledger;
+  $("account-archive").onclick = () => archiveLedger(ledger);
+  function archiveLedger(key) {
     const name = ledgerName(key);
     const card = key.startsWith("card:");
     const label = card ? "Ẩn thẻ" : "Ẩn tài khoản";
@@ -3219,7 +3225,7 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
         go(card ? "cards" : "account-list");
         notice("Đã ẩn " + name + ".");
       });
-  };
+  }
   $("archived-account-entries").onclick = async (event) => {
     const button = event.target.closest("[data-restore-ledger]");
     if (!button) return;
