@@ -656,11 +656,12 @@ async function run() {
   const domain = model();
   const store = openStore(fm, domain);
   const view = new WebView();
-  view.shouldAllowRequest = (request) => request.url === "about:blank";
   await view.loadHTML(page(store.data));
   let closed = false;
-  const presented = view.present(true).finally(() => { closed = true; });
+  const presented = view.present(false).finally(() => { closed = true; });
   async function bridge() {
+    // Let the page finish its first render before the native bridge starts.
+    await new Promise((resolve) => Timer.schedule(600, false, resolve));
     while (!closed) {
       const operation = await view.evaluateJavaScript("window.receiveNative(completion)", true);
       if (closed) return;
