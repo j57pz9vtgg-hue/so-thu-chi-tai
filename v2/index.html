@@ -1,0 +1,57 @@
+---
+layout: none
+---
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Tải Sổ Thu Chi Gia Đình V2 để sử dụng ngoại tuyến trong Scriptable trên iPhone.">
+  <title>Sổ Thu Chi Gia Đình V2</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #12372a;
+      background: #eff7f3;
+    }
+    body { margin: 0; padding: max(32px, env(safe-area-inset-top)) 20px; }
+    main { width: min(100%, 34rem); margin: 6vh auto 0; }
+    h1 { margin: 0; font-size: clamp(2rem, 8vw, 3.2rem); line-height: 1.1; letter-spacing: -.04em; }
+    p, li { font-size: 1rem; line-height: 1.6; }
+    .download {
+      display: inline-block;
+      border-radius: 14px;
+      padding: 14px 20px;
+      margin: 8px 0;
+      background: #064632;
+      color: white;
+      text-decoration: none;
+      font-weight: 700;
+    }
+    .download:focus-visible { outline: 3px solid #267558; outline-offset: 4px; }
+    .downloads { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+    .updated { margin: 4px 0 0; font-size: .9375rem; color: #39584b; }
+    h2 { font-size: 1.2rem; margin: 28px 0 8px; }
+    ol { padding-left: 1.5rem; }
+    li + li { margin-top: 7px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Sổ Thu Chi Gia Đình V2</h1>
+    <p>Ghi thu chi, theo dõi thẻ và sổ tiết kiệm ngay trên iPhone. Ứng dụng chạy ngoại tuyến trong Scriptable sau khi cài.</p>
+    <div class="downloads">
+      <a class="download" href="./SoThuChi-GiaDinh-V2.js" download="SoThuChi-GiaDinh-V2.js">Tải tệp JavaScript V2</a>
+    </div>
+    <p class="updated">Cập nhật lúc <time datetime="{{ site.time | date_to_xmlschema }}">{{ site.time | date: "%H:%M ngày %d/%m/%Y" }}</time> (giờ Việt Nam).</p>
+    <p>Trang chủ V2 bổ sung ngân sách còn lại theo danh mục và so sánh thu chi với tháng trước.</p>
+    <p><a href="./yeu-cau.html">Tổng hợp yêu cầu, tính năng và nguồn tham khảo</a></p>
+    <h2>Mở trong Scriptable</h2>
+    <ol>
+      <li>Trong Scriptable, nhấn + để tạo script mới, đặt tên Sổ Thu Chi V2, dán toàn bộ mã rồi nhấn ▶.</li>
+      <li>V2 mở một sổ riêng. Để dùng lại dữ liệu, xuất bản sao lưu từ V1, rồi khôi phục tệp JSON trong Cài đặt của V2.</li>
+    </ol>
+  </main>
+</body>
+</html>
