@@ -856,10 +856,26 @@ dialog::backdrop { background: #15201a78; }
 .bank-toolbar { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 7px 0; border-bottom: 1px solid var(--line); }
 .bank-selection-actions { display: grid; grid-template-columns: 2fr 3fr; gap: 6px; }
 .bank-selection-actions button { min-width: 0; padding-inline: 6px; }
-.card-list-row { padding-block: 4px; }
-.card-list-actions { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); }
-.card-list-actions button { min-height: 44px; }
-.card-list-actions button + button { border-left: 1px solid var(--line); }
+.card-list-page { background: #f4fbf7; min-height: 100vh; }
+.card-list-page .page-header { padding-block: 18px; }
+.card-list-page h1 { color: #073d29; font-size: 34px; }
+.card-list-page .account-subtabs { background: #e3f3ea; border: 0; margin-bottom: 18px; }
+.card-list-page .account-subtabs button { border: 0; }
+.card-list-page .account-subtabs [aria-current=page], #new-card { background: #005635; border-radius: 11px; color: white; }
+#card-list { display: grid; gap: 12px; }
+.card-list-row { background: white; border: 1px solid #d6dfda; border-radius: 17px; padding: 0 14px; }
+.card-list-row .menu-row { min-height: 78px; gap: 12px; padding: 8px 0; }
+.card-list-row .menu-row strong { font-size: 19px; }
+.card-list-row .menu-row small { font-size: 15px; }
+.card-list-row .menu-row > svg { width: 17px; height: 17px; color: #626b66; }
+.card-list-icon { position: relative; flex: none; width: 43px; height: 31px; border-radius: 5px; background: linear-gradient(145deg,#098448,#00412d); }
+.card-list-icon i { position: absolute; left: 6px; top: 8px; width: 12px; height: 3px; border-radius: 2px; background: white; }
+.card-list-icon::after { content: ""; position: absolute; right: 9px; bottom: 4px; width: 8px; height: 8px; background: #ff6445; border-radius: 50%; box-shadow: 5px 0 #ffca43; }
+.card-list-actions { display: grid; grid-template-columns: 1fr 1fr; padding: 4px 0; border-top: 1px solid #dce3df; }
+.card-list-actions button { display: flex; justify-content: center; align-items: center; gap: 7px; min-height: 44px; }
+.card-list-actions svg { width: 19px; height: 19px; }
+.card-list-actions button + button { border-left: 1px solid #dce3df; }
+#new-card { width: 100%; margin-top: 17px; min-height: 48px; font-size: 16px; }
 .bank-toolbar p { margin: 0 0 5px; }
 .bank-duplicate-status { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .bank-history-count { margin-left: auto; color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -1495,6 +1511,8 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
   const domain = getModel();
   const { localDate } = domain;
   const icons = {
+    pencil:'<path d="m4 16 12-12a2 2 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/>',
+    eyeOff:'<path d="M3 3l18 18M9 5.5c5-1.5 9 1 13 6.5a19 19 0 0 1-3 3.5M6 7C4 8.5 2.5 10 2 12c5 7 11 8 16 5M10 10a3 3 0 0 0 4 4"/>',
     home:'<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-7h6v7"/>',
     list:'<path d="M9 5h12M9 12h12M9 19h12M3 5h.01M3 12h.01M3 19h.01"/>',
     tag:'<path d="M4 4h8l8 8-8 8-8-8zM8 8h.01"/>',
@@ -2079,15 +2097,13 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("card-list").innerHTML = cards.map((card) => {
       const key = "card:" + card.id;
       const debt = balances.get(key).amount;
-      const closing = card.closings.reduce((latest, date) => date > latest ? date : latest, "");
-      const subtitle = closing ? "Hạn thanh toán " + dateName(card.dueDates[closing] || domain.dueDate(closing, card.dueDay))
-        : "Chốt ngày " + card.closeDay + " · Thanh toán ngày " + card.dueDay;
-      return '<div class="card-list-row"><button class="menu-row" data-ledger="' + key + '">' + glyph("card")
-        + '<span class="tx-text"><strong>' + enc(card.name) + '</strong><small>' + subtitle + '</small></span>'
-        + '<span class="account-list-balance"><strong>' + fmt(Math.abs(debt)) + '</strong><small>'
-        + (debt < 0 ? "Số dư có" : "Dư nợ") + '</small></span>' + svg("right") + '</button><div class="card-list-actions"><button class="text-button" data-card-settings="' + card.id
-        + '" aria-label="Sửa thẻ ' + enc(card.name) + '">Sửa thẻ</button><button class="text-button muted-button" data-hide-card="' + card.id
-        + '" aria-label="Ẩn thẻ ' + enc(card.name) + '">Ẩn thẻ</button></div></div>';
+      return '<article class="card-list-row"><button class="menu-row" data-ledger="' + key + '">'
+        + '<span class="card-list-icon" aria-hidden="true"><i></i></span><span class="tx-text"><strong>' + enc(card.name)
+        + '</strong><small>' + (debt < 0 ? "Số dư có " : "Dư nợ ") + fmt(Math.abs(debt)) + '</small></span>' + svg("right")
+        + '</button><div class="card-list-actions"><button class="text-button" data-card-settings="' + card.id
+        + '" aria-label="Sửa thẻ ' + enc(card.name) + '">' + svg("pencil") + 'Sửa thẻ</button>'
+        + '<button class="text-button muted-button" data-hide-card="' + card.id + '" aria-label="Ẩn thẻ '
+        + enc(card.name) + '">' + svg("eyeOff") + 'Ẩn thẻ</button></div></article>';
     }).join("") || '<p class="empty">Chưa có thẻ tín dụng.</p>';
   }
 
@@ -2714,7 +2730,8 @@ function webApp(initial, getModel, getStatementReader, getOcr, removedUnassigned
     $("add").hidden = !showAdd;
     $("page-shell").classList.toggle("with-fab", showAdd);
     $("toast").hidden = true;
-    text("page-title", tab === "transactions" ? ledgerName(ledger) : pageTitles[tab]);
+    $("page-shell").classList.toggle("card-list-page", tab === "cards");
+    text("page-title", tab === "cards" ? "Tài khoản" : tab === "transactions" ? ledgerName(ledger) : pageTitles[tab]);
     const current = nested ? "accounts" : tab === "transactions" || accountTabs.has(tab) ? "account-list" : tab;
     for (const button of document.querySelectorAll(".dock nav [data-tab]")) {
       if (button.dataset.tab === current) button.setAttribute("aria-current", "page");
@@ -49929,7 +49946,7 @@ function page(data, removedUnassigned = 0) {
     <h1 id="page-title" tabindex="-1">Sổ Thu Chi</h1>
     <button class="secondary" id="open-bank" hidden><span class="download-icon" data-icon="upload"></span> Nhập sao kê</button>
     <button class="secondary" id="new-account" hidden>Thêm tài khoản</button>
-    <button class="secondary" id="new-card" hidden>Thêm thẻ</button>
+
     <button class="secondary" id="new-saving" hidden>Thêm sổ</button>
     <button class="secondary" id="new-person" hidden>Thêm người</button>
     <button class="secondary" id="new-category" hidden>Thêm danh mục</button>
@@ -50104,7 +50121,8 @@ function page(data, removedUnassigned = 0) {
       </div>
     </section>
     <section data-page="cards" hidden>
-      <div class="group" id="card-list"></div>
+      <div id="card-list"></div>
+      <button class="primary" id="new-card" hidden>＋ Thêm thẻ tín dụng</button>
     </section>
     <section data-page="savings" hidden>
       <section class="panel"><h2>Tiền gốc đang gửi</h2><strong class="saving-total" id="saving-total"></strong></section>
